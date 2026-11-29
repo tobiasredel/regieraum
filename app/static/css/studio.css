@@ -148,6 +148,8 @@
 .ps-run-label{font-weight:500;flex:1 1 140px;min-width:0}
 .ps-run-left{font-size:var(--fs-small);color:var(--slate);font-variant-numeric:tabular-nums;min-width:6.5em}
 .ps-run-stop{height:36px}
+.ps-sound.is-mute .ps-sound-dur,.ps-run-mute{color:var(--warning)}
+.ps-run-mute{font-size:var(--fs-small)}
 .ps-marker{display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-5);padding-top:var(--space-4);border-top:1px solid var(--line)}
 .ps-inline{display:flex;flex-wrap:wrap;gap:var(--space-3)}
 .ps-inline .tr-input{flex:1 1 200px;min-width:0}

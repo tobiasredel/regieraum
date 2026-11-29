@@ -249,6 +249,7 @@ Client → Server:
 | `sound.play` | `sound_id` | Host |
 | `sound.stop` | `event_id`, `fade_ms` (Standard: `fade_out_ms` des Sounds) | Host |
 | `marker` | `label`, `kind` (`note` Standard, oder `chapter`) | Host |
+| `client.problem` | `what`, `detail` (Objekt, gekürzt ins Server-Log, sonst keine Wirkung) | alle |
 
 Server → Client:
 
@@ -275,7 +276,7 @@ Raumzustand:
              "headphones": true, "device": "desktop",
              "track": {"id": "…", "recorded_frames": 0, "uploaded_frames": 0, "status": "recording"}}],
   "sounds": [{"id": "…", "label": "Intro", "kind": "intro", "duration_ms": 12000, "gain_db": 0, "fade_out_ms": 400,
-              "hotkey": "1", "url": "/api/p/sounds/…/audio"}],
+              "hotkey": "1", "lufs": -18.7, "url": "/api/p/sounds/…/audio"}],
   "active_sounds": [{"event_id": "…", "sound_id": "…", "at": 0, "duration_ms": 12000}]
 }
 ```
@@ -372,6 +373,14 @@ Zwei Seiten, ein gemeinsamer Kern: `/studio` (Host) und `/join/<token>` (Gast, z
   damit laufende Videos bei Raum-Updates nicht neu starten. Prüfung: `tests/e2e/stage.mjs`.
 - Jingles: Dateien beim Betreten vorladen und dekodieren, zur vereinbarten Serverzeit über Web Audio starten. Der Host
   hat das Soundboard mit Tasten 1–9, Restzeit je laufendem Sound und „Stopp mit Ausblenden“.
+  Live-Lautstärke (Ergänzung 29.11.2026): Jingles laufen im Browser auf etwa −26 LUFS geregelt (Lautheit der Datei aus
+  `meta.json`, im Raumzustand als `lufs`; Stimmen ohne automatische Verstärkung liegen bei etwa −24 LUFS, also wie im Mix
+  2 LU darunter), plus `gain_db` des Sounds, höchstens +6 dB Anhebung; ohne Messwert −8 dB. Der Mix bleibt davon unberührt.
+  Lässt sich ein Sound in einem Browser nicht laden oder dekodieren (am 25.11.2026: Edge hinter einem Firmen-Proxy), steht
+  im Soundboard „bei dir stumm“; ein Klick spielt ihn trotzdem für alle anderen, und die Restzeit erscheint mit dem Hinweis
+  „bei dir stumm“, bis er bei den anderen endet. Neu geladen wird höchstens dreimal im Abstand von 20 s (ein Klick versucht es
+  sofort), nicht bei jeder Raumänderung. Den Fehler (Status, Content-Type, Größe, erste Bytes, Fehlermeldung) schickt der
+  Browser als `client.problem` an den Server, der ihn nur ins Log schreibt. Prüfung: `tests/e2e/jingle-mute.mjs`.
 - Sendemodus (Ergänzung 11.11.2026, nur Host, solange die Aufnahme läuft, ab 1100 × 600 px; Tablet hochkant siehe unten): Alles passt auf einen
   Bildschirm, die Seite scrollt nicht. Kopf und Navigation der Seite sind ausgeblendet. Kopfzeile: Laufzeit, die
   Abschnitte des Sendeplans als Leiste (aktueller mit „seit m:ss“), Pause und Beenden. Darunter drei Spalten: links

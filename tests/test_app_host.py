@@ -75,6 +75,27 @@ def test_played_sound_is_archived_not_deleted(client, app):
     assert (app.state.cfg.sounds_dir / s["id"] / "original.wav").exists()
 
 
+def test_room_sounds_carry_loudness_and_client_problems_are_logged(client, app, caplog):
+    """Der Studio-Browser regelt Jingles live über `lufs` aus meta.json; Ladefehler landen im Server-Log."""
+    import logging
+
+    from .app_util import recv_until
+
+    htoken, _ = host_login(client)
+    s = upload_sound(client, "Intro", "intro")
+    meta = json.loads((app.state.cfg.sounds_dir / s["id"] / "meta.json").read_text())
+    with client.websocket_connect(f"/ws/p?token={htoken}") as h:
+        room = h.receive_json()["room"]  # welcome
+        got = {x["id"]: x for x in room["sounds"]}[s["id"]]
+        assert "lufs" in got and got["lufs"] == meta.get("lufs")
+        with caplog.at_level(logging.WARNING, logger="podcast.room"):
+            h.send_json({"type": "client.problem", "what": "sound.load\n<x>",
+                         "detail": {"sound_id": s["id"], "reason": "EncodingError: bad\ndata", "head": "<html>"}})
+            h.send_json({"type": "sync", "t0": 1}); recv_until(h, "sync")
+    line = next(r.getMessage() for r in caplog.records if "Problem im Browser" in r.getMessage())
+    assert "sound.loadx" in line and "EncodingError" in line and "\n" not in line
+
+
 # --- Einstellungen ----------------------------------------------------------------------------------
 def test_settings_and_cover(client, app):
     cur = client.get("/api/host/settings").json()

@@ -324,6 +324,9 @@ async function enterStudio() {
   if (S.recovering) toast(S.recovering === 1 ? t("Eine unterbrochene Spur wird nachgeladen") : t("{n} unterbrochene Spuren werden nachgeladen", { n: S.recovering }));
 
   S.jingles = new Snd.JinglePlayer(S.ctx, S.audioClock, S.clock, () => S.token);
+  S.jingles.addEventListener("loaded", () => renderBoard());
+  // Ladefehler sieht sonst niemand: ins Server-Log (SPEC Abschnitt 8, Jingles)
+  S.jingles.addEventListener("problem", (e) => { if (S.socket) S.socket.send({ type: "client.problem", what: "sound.load", detail: e.detail }); });
   S.rtcAudio = S.mic.getAudioTracks()[0].clone();
   const ice = await api("GET", "/api/p/ice", { token: S.token }).catch(() => ({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] }));
   S.mesh = new RTC.Mesh({
@@ -748,7 +751,7 @@ function ctl(msg) {
 function playSound(s) {
   const ep = S.room && S.room.episode;
   if (ep && ep.paused) { toast(t("In der Pause sind Jingles gesperrt")); return; }
-  ctl({ type: "sound.play", sound_id: s.id });
+  if (ctl({ type: "sound.play", sound_id: s.id }) && S.jingles.failed.has(s.id)) toast(t("Dieser Jingle spielt bei dir nicht, die anderen hören ihn. Die Restzeit steht unter dem Soundboard."), 6000);
 }
 
 // ====================================================================== Oberfläche
@@ -1258,10 +1261,12 @@ function renderBoard() {
     if (!sounds.length) {
       fill(UI.board, h("p", { class: "ps-empty" }, t("Noch keine Sounds."), " ", h("a", { href: "/sounds" }, t("Soundboard einrichten"))));
     } else {
-      fill(UI.board, sounds.map((s) => h("button", { type: "button", class: "ps-sound" + (isNext(s) ? " is-next" : ""), "data-sound": s.id, disabled: locked, title: locked ? t("In der Pause gesperrt") : null, onclick: () => playSound(s) },
+      const mute = (s) => S.jingles.failed.has(s.id);
+      fill(UI.board, sounds.map((s) => h("button", { type: "button", class: "ps-sound" + (isNext(s) ? " is-next" : "") + (mute(s) ? " is-mute" : ""), "data-sound": s.id, disabled: locked,
+        title: locked ? t("In der Pause gesperrt") : mute(s) ? t("Lässt sich in diesem Browser nicht abspielen. Die anderen hören ihn trotzdem.") : null, onclick: () => playSound(s) },
         h("span", { class: "ps-key" + (s.hotkey ? "" : " is-empty") }, s.hotkey || ""),
         h("span", { class: "ps-sound-label" }, s.label),
-        h("span", { class: "ps-sound-dur" }, S.jingles.failed.has(s.id) ? t("nicht geladen") : isNext(s) ? t("als Nächstes dran") : dur(s.duration_ms)))));
+        h("span", { class: "ps-sound-dur" }, mute(s) ? t("bei dir stumm") : isNext(s) ? t("als Nächstes dran") : dur(s.duration_ms)))));
     }
   }
   renderRunning();
@@ -1270,7 +1275,7 @@ function renderBoard() {
 function renderRunning() {
   if (!UI.running) return;
   const list = S.jingles.remaining();
-  const key = list.map((r) => `${r.event_id}:${Math.ceil(r.left / 1000)}:${r.stopping}`).join(",");
+  const key = list.map((r) => `${r.event_id}:${Math.ceil(r.left / 1000)}:${r.stopping}:${r.silent}`).join(",");
   if (key === UI.runningKey) return;
   UI.runningKey = key;
   fill(UI.running, list.map((r) => {
@@ -1278,6 +1283,7 @@ function renderRunning() {
     return h("li", { class: "ps-run" },
       h("span", { class: "ps-run-label" }, s.label),
       h("span", { class: "ps-run-left" }, r.stopping ? t("blendet aus") : t("noch {time}", { time: dur(r.left + 999) })),
+      r.silent ? h("span", { class: "ps-run-mute" }, t("bei dir stumm")) : null,
       r.stopping ? null : h("button", { type: "button", class: "tr-btn tr-btn-secondary ps-run-stop", onclick: () => ctl({ type: "sound.stop", event_id: r.event_id, fade_ms: s.fade_out_ms ?? 400 }) }, icon("volume-x"), t("Ausblenden")));
   }));
 }

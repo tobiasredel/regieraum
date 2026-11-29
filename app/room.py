@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 import time
 from dataclasses import dataclass, field
@@ -138,7 +139,8 @@ class Room:
             peers.append({"id": pid, "name": p["name"], "role": p["role"], "connected": conn is not None,
                           "mic": st["mic"], "cam": st["cam"], "headphones": st["headphones"], "device": st["device"],
                           "track": tr})
-        sounds = [core.sound_public(s) for s in core.list_sounds(db)]
+        cfg = self.app.state.cfg
+        sounds = [{**core.sound_public(s), "lufs": core.sound_lufs(cfg, s["id"])} for s in core.list_sounds(db)]
         active = [{"event_id": eid, "sound_id": a["sound_id"], "at": a["at"], "duration_ms": a["duration_ms"],
                    "preview": a["preview"]} for eid, a in self.active.items()]
         out = {"episode": episode, "peers": peers, "sounds": sounds, "active_sounds": active}
@@ -261,6 +263,11 @@ class Room:
             await self.sound_play(str(msg.get("sound_id")))
         elif t == "sound.stop":
             await self.sound_stop(str(msg.get("event_id")), msg.get("fade_ms"))
+        elif t == "client.problem":
+            # Fehler im Browser, die sonst niemand sieht (z. B. Jingle lässt sich nicht dekodieren): nur ins Log
+            what = re.sub(r"[^\w.\-]", "", str(msg.get("what") or ""))[:40]
+            detail = re.sub(r"[\x00-\x1f]", " ", json.dumps(msg.get("detail"), ensure_ascii=False)[:600])
+            log.warning("Problem im Browser von %s (%s): %s %s", conn.p.get("name"), conn.p["role"], what, detail)
         elif t == "marker":
             await self.marker(str(msg.get("label") or "").strip()[:120], msg.get("kind"))
         elif t.startswith("assist."):

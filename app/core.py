@@ -275,6 +275,28 @@ def sound_public(s: dict) -> dict:
     }
 
 
+_LUFS_CACHE: dict[str, tuple[float, float | None]] = {}
+
+
+def sound_lufs(cfg: Config, sound_id: str) -> float | None:
+    """Integrierte Lautheit der Wiedergabedatei aus `meta.json` (None, wenn unbekannt). Zwischengespeichert je mtime."""
+    path = sound_dir(cfg, sound_id) / "meta.json"
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return None
+    hit = _LUFS_CACHE.get(sound_id)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        v = util.loads(path.read_text()).get("lufs")
+        v = float(v) if isinstance(v, (int, float)) else None
+    except (OSError, ValueError, AttributeError):
+        v = None
+    _LUFS_CACHE[sound_id] = (mtime, v)
+    return v
+
+
 def list_sounds(db: DB) -> list[dict]:
     return db.all("SELECT * FROM sounds WHERE archived=0 ORDER BY sort, created_at")
 
