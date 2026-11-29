@@ -381,6 +381,12 @@ Zwei Seiten, ein gemeinsamer Kern: `/studio` (Host) und `/join/<token>` (Gast, z
   „bei dir stumm“, bis er bei den anderen endet. Neu geladen wird höchstens dreimal im Abstand von 20 s (ein Klick versucht es
   sofort), nicht bei jeder Raumänderung. Den Fehler (Status, Content-Type, Größe, erste Bytes, Fehlermeldung) schickt der
   Browser als `client.problem` an den Server, der ihn nur ins Log schreibt. Prüfung: `tests/e2e/jingle-mute.mjs`.
+  Formate: Neben `playback.wav` liegt `playback.opus` (Ogg Opus, 128 kbit/s, rund zehnmal kleiner; beim Hochladen erzeugt,
+  für ältere Sounds beim ersten Abruf nachgebaut). `GET /api/p/sounds/{id}/audio?format=opus` liefert sie. Der Browser
+  nimmt Opus, wenn `canPlayType('audio/ogg; codecs="opus"')` es zulässt, und fällt bei einem Fehler auf WAV zurück.
+  Gerätecheck: Feld „Jingles“ lädt den erzeugten Testton `GET /api/p/sound-probe?format=opus|wav` (ohne Anmeldung) und
+  dekodiert ihn; kommt keiner an, steht dort die Warnung mit Abhilfe (anderes Netz, Rechner ohne Firmen-Proxy). Scheitert
+  im Studio ein Sound, erscheint dieselbe Warnung einmal als Banner.
 - Sendemodus (Ergänzung 11.11.2026, nur Host, solange die Aufnahme läuft, ab 1100 × 600 px; Tablet hochkant siehe unten): Alles passt auf einen
   Bildschirm, die Seite scrollt nicht. Kopf und Navigation der Seite sind ausgeblendet. Kopfzeile: Laufzeit, die
   Abschnitte des Sendeplans als Leiste (aktueller mit „seit m:ss“), Pause und Beenden. Darunter drei Spalten: links

@@ -76,16 +76,24 @@ async def ice(request: Request, p: dict = Depends(participant)) -> dict:
 
 
 @router.get("/api/p/sounds/{sound_id}/audio")
-def sound_audio(sound_id: str, request: Request, p: dict = Depends(participant)) -> FileResponse:
-    return serve_sound(request, sound_id)
+def sound_audio(sound_id: str, request: Request, format: str = "wav", p: dict = Depends(participant)) -> FileResponse:
+    return serve_sound(request, sound_id, format)
 
 
-def serve_sound(request: Request, sound_id: str) -> FileResponse:
+def serve_sound(request: Request, sound_id: str, fmt: str = "wav") -> FileResponse:
     s = request.app.state.db.one("SELECT id FROM sounds WHERE id=?", (sound_id,))
-    path = core.sound_dir(request.app.state.cfg, sound_id) / "playback.wav"
-    if s is None or not path.exists():
+    found = core.sound_file(request.app.state.cfg, sound_id, fmt) if s is not None else None
+    if found is None:
         raise ApiError(404, "sound_not_found", "Sound nicht gefunden")
-    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "private, max-age=86400"})
+    path, mime = found
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.get("/api/p/sound-probe")
+def sound_probe(request: Request, format: str = "wav") -> FileResponse:
+    """Gerätecheck: kommt eine Audiodatei in diesem Netz an? Ohne Anmeldung, die Datei ist ein erzeugter Testton."""
+    path, mime = core.probe_file(request.app.state.cfg, format)
+    return FileResponse(path, media_type=mime, headers={"Cache-Control": "no-store"})
 
 
 class TrackBody(BaseModel):

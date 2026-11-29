@@ -1,7 +1,8 @@
 // Jingle lässt sich beim Host nicht abspielen (Firmen-Proxy liefert statt der WAV-Datei eine HTML-Seite, so am
 // 2026-11-25 geschehen): Der Knopf zeigt „bei dir stumm“, ein Klick spielt den Jingle beim Gast trotzdem, und beim
 // Host steht die Restzeit mit dem Hinweis, bis der Jingle beim Gast zu Ende ist. Der Fehler landet im Server-Log.
-// Außerdem: Live laufen Jingles auf Sprachlautheit geregelt (deutlich leiser als die Datei).
+// Der Gerätecheck warnt schon vorher, im Studio steht ein Banner. Außerdem: Live laufen Jingles auf Sprachlautheit
+// geregelt (deutlich leiser als die Datei), und wer Opus kann, lädt die kleinere Opus-Fassung.
 //
 //   ./dev.sh serve-e2e 8196      (anderes Terminal)
 //   node tests/e2e/jingle-mute.mjs
@@ -18,18 +19,31 @@ async function main() {
   const host = await page(browser, "host");
   // Proxy-Block nachstellen: alle Jingle-Abrufe des Hosts liefern HTML mit Status 200
   let blocked = 0;
-  await host.route(/\/api\/p\/sounds\/[^/]+\/audio/, (r) => { blocked++; r.fulfill({ status: 200, contentType: "text/html", body: "<html><body>Bitte warten, Datei wird geprüft</body></html>" }); });
+  await host.route(/\/api\/p\/(sounds\/[^/]+\/audio|sound-probe)/, (r) => { blocked++; r.fulfill({ status: 200, contentType: "text/html", body: "<html><body>Bitte warten, Datei wird geprüft</body></html>" }); });
   await host.goto(BASE + "/studio");
+  await host.waitForSelector("#ps-jingle-note.is-warn", { timeout: 10000 });
+  check(/Firmen-Proxy/.test(await host.locator("#ps-jingle-note").textContent()), "Gerätecheck warnt: Jingles kommen nicht an");
   await enter(host);
   const inv = await newInvite("Max", "single");
   const guest = await page(browser, "gast");
   await guest.goto(inv.url.replace(/^https?:\/\/[^/]+/, BASE));
+  await guest.waitForFunction(() => /kommen in diesem Netz an/.test((document.querySelector("#ps-jingle-note") || {}).textContent || ""), null, { timeout: 10000 });
+  check(true, "Gerätecheck beim Gast: Jingles kommen an");
   await enter(guest, { name: "Max" });
 
   await host.waitForFunction(() => [...document.querySelectorAll(".ps-sound")].some((b) => /stumm/.test(b.textContent)), null, { timeout: 15000 });
   check(true, "Host-Soundboard zeigt „bei dir stumm“");
   await guest.waitForFunction(() => window.__studio.jingles && window.__studio.jingles.loaded.size >= 3, null, { timeout: 15000 });
   check(true, "Gast hat die Jingles geladen");
+  const fmts = await guest.evaluate(() => [...window.__studio.jingles.format.values()]);
+  check(fmts.length >= 3 && fmts.every((f) => f === "opus"), `Gast lädt die Opus-Fassung (${fmts.join(", ")})`);
+  const lens = await guest.evaluate(async () => {
+    const out = [];
+    for (const s of window.__studio.room.sounds) { const b = await window.__studio.jingles.buffers.get(s.id); out.push([s.duration_ms, Math.round(b.duration * 1000)]); }
+    return out;
+  });
+  check(lens.every(([want, got]) => Math.abs(want - got) <= 25), `Opus-Länge passt zur WAV-Länge (${JSON.stringify(lens)})`);
+  check(await host.evaluate(() => /Firmen-Proxy/.test(document.querySelector(".ps-banners").textContent)), "Studio-Banner beim Host");
 
   // Live-Lautstärke beim Gast: Gain unter 0 dB, wenn die Datei lauter als das Ziel ist
   const sounds = await guest.evaluate(() => window.__studio.room.sounds.map((s) => ({ label: s.label, lufs: s.lufs })));

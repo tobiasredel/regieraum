@@ -105,6 +105,7 @@ function renderCheck({ name, label }) {
   const outPick = h("button", { class: "tr-btn tr-btn-secondary", type: "button", id: "ps-out-pick", hidden: true }, t("Anderen Ausgang wählen"));
   const outNote = h("small", { id: "ps-out-note" }, Out.elementSupported() ? t("Ist der Ton zu hören, passt der Ausgang") : t("Der Ton kommt über den Ausgang, der im System eingestellt ist"));
   const toneBtn = h("button", { class: "tr-btn tr-btn-secondary", type: "button", disabled: true }, icon("speaker"), t("Testton abspielen"));
+  const jingleNote = h("small", { id: "ps-jingle-note", class: "ps-jingle-note" }, t("Wird geprüft …"));
   const go = h("button", { class: "tr-btn tr-btn-primary", type: "submit", id: "ps-go" }, icon("mic"), t("Mikrofon freigeben"));
   const hint = h("p", { class: "ps-small", id: "ps-go-hint" }, t("Der Browser fragt nach dem Mikrofon. Danach erscheint der Pegel."));
 
@@ -121,6 +122,7 @@ function renderCheck({ name, label }) {
         clipText),
       h("div", { class: "ps-field" }, h(Out.elementSupported() ? "label" : "span", { class: "tr-label", for: Out.elementSupported() ? "ps-out" : undefined }, t("Ausgang")), outSel,
         h("div", { class: "ps-inline" }, toneBtn, outPick), outNote),
+      h("div", { class: "ps-field" }, h("span", { class: "tr-label" }, t("Jingles")), jingleNote),
       h("fieldset", { class: "ps-field ps-choice" }, h("legend", { class: "tr-label" }, t("Kopfhörer")),
         h("label", { for: "ps-hp-yes" }, hpYes, h("span", {}, t("Mit Kopfhörern")), h("small", {}, t("unbearbeitetes Signal, beste Qualität"))),
         h("label", { for: "ps-hp-no" }, hpNo, h("span", {}, t("Ohne Kopfhörer")), h("small", {}, t("Echounterdrückung an")))),
@@ -129,6 +131,12 @@ function renderCheck({ name, label }) {
         h("label", { class: "ps-check-line", for: "ps-cam" }, camBox, h("span", {}, t("Kamera einschalten (nur live, wird nie aufgezeichnet)"))), camPrev)),
     h("div", { class: "ps-check-actions" }, go, hint));
   fill(app, form);
+  // Kommen Audiodateien in diesem Netz an? Firmen-Proxys sperren mitunter Audio (SPEC Abschnitt 8, Jingles)
+  Snd.probeNetwork().then((r) => {
+    S.jingleProbe = r;
+    jingleNote.classList.toggle("is-warn", !r.ok);
+    jingleNote.textContent = r.ok ? t("Jingles kommen in diesem Netz an") : JINGLE_BLOCKED();
+  }).catch(() => { jingleNote.textContent = ""; });
 
   let analyser = null, meterTimer = 0, granted = false, srcNode = null, quick = false;
   // Rückkehr mitten in einer Aufnahme (Neuladen): ein Klick genügt, wenn das Mikrofon schon erlaubt ist
@@ -326,7 +334,10 @@ async function enterStudio() {
   S.jingles = new Snd.JinglePlayer(S.ctx, S.audioClock, S.clock, () => S.token);
   S.jingles.addEventListener("loaded", () => renderBoard());
   // Ladefehler sieht sonst niemand: ins Server-Log (SPEC Abschnitt 8, Jingles)
-  S.jingles.addEventListener("problem", (e) => { if (S.socket) S.socket.send({ type: "client.problem", what: "sound.load", detail: e.detail }); });
+  S.jingles.addEventListener("problem", (e) => {
+    if (S.socket) S.socket.send({ type: "client.problem", what: "sound.load", detail: e.detail });
+    if (!e.detail.recovered && !S.jingleBanner) { S.jingleBanner = true; showBanner(JINGLE_BLOCKED(), "warn"); }
+  });
   S.rtcAudio = S.mic.getAudioTracks()[0].clone();
   const ice = await api("GET", "/api/p/ice", { token: S.token }).catch(() => ({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }] }));
   S.mesh = new RTC.Mesh({
@@ -928,6 +939,8 @@ function prepPicker(preps, prepId) {
   });
   return h("div", { class: "ps-prep" }, h("label", { class: "tr-label", for: "ps-prep" }, t("Aufbauen auf")), sel);
 }
+
+function JINGLE_BLOCKED() { return t("Jingles kommen in diesem Netz nicht an, vermutlich sperrt ein Firmen-Proxy Audiodateien. Die anderen hören sie trotzdem, bei dir bleiben sie stumm. Abhilfe: ein anderes Netz, etwa der Hotspot vom Handy, oder ein Rechner ohne Firmen-Proxy."); }
 
 function setConn(text) { if (!UI.conn) return; UI.conn.textContent = text; UI.conn.hidden = !text; }
 

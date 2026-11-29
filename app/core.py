@@ -1,7 +1,13 @@
 """Fachlogik, die REST, WebSocket und Jobs gemeinsam nutzen."""
 from __future__ import annotations
 
+import math
+import os
 import re
+import struct
+import subprocess
+import threading
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -273,6 +279,64 @@ def sound_public(s: dict) -> dict:
         "duration_ms": s["duration_ms"], "gain_db": s["gain_db"], "fade_out_ms": s["fade_out_ms"],
         "hotkey": s["hotkey"], "sort": s["sort"], "segment_kind": s.get("segment_kind"), "url": f"/api/p/sounds/{s['id']}/audio",
     }
+
+
+# --- Jingle-Dateien für den Browser ---------------------------------------------------------
+# Neben playback.wav gibt es playback.opus (Ogg Opus, 128 kbit/s): rund zehnmal kleiner, und Firmen-Proxys mit Regeln
+# für Dateitypen behandeln es mitunter anders als WAV. Der Browser nimmt Opus, wenn er es kann, sonst WAV.
+SOUND_FORMATS = {"wav": ("playback.wav", "audio/wav"), "opus": ("playback.opus", "audio/ogg")}
+
+
+def make_opus(wav: Path, dst: Path) -> bool:
+    """playback.opus aus playback.wav erzeugen (atomar). False, wenn ffmpeg fehlt oder scheitert."""
+    tmp = dst.with_name(f".{dst.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        r = subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(wav), "-c:a", "libopus", "-b:a", "128k",
+                            "-ar", "48000", "-ac", "2", "-f", "ogg", str(tmp)], capture_output=True, timeout=120)
+        if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
+            return False
+        os.replace(tmp, dst)
+        return True
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def sound_file(cfg: Config, sound_id: str, fmt: str = "wav") -> tuple[Path, str] | None:
+    """Wiedergabedatei im gewünschten Format; Opus wird bei Bedarf aus der WAV-Datei nachgebaut. None: nicht da."""
+    name, mime = SOUND_FORMATS.get(fmt, SOUND_FORMATS["wav"])
+    d = sound_dir(cfg, sound_id)
+    wav = d / "playback.wav"
+    if not wav.exists():
+        return None
+    path = d / name
+    if path != wav and (not path.exists() or path.stat().st_mtime < wav.stat().st_mtime):
+        if not make_opus(wav, path):
+            return wav, "audio/wav"
+    return path, mime
+
+
+def probe_file(cfg: Config, fmt: str = "wav") -> tuple[Path, str]:
+    """Kurzer, leiser Ton zum Prüfen im Gerätecheck, ob Jingle-Dateien in diesem Netz ankommen (ohne Anmeldung)."""
+    d = cfg.data / "probe"
+    wav = d / "playback.wav"
+    if not wav.exists():
+        d.mkdir(parents=True, exist_ok=True)
+        n = 24000
+        frames = bytearray()
+        for i in range(n):
+            v = int(0.05 * 32767 * math.sin(2 * math.pi * 440 * i / 48000) * min(1.0, i / 2400, (n - i) / 2400))
+            frames += struct.pack("<hh", v, v)
+        tmp = d / f".probe.{os.getpid()}.tmp"
+        with wave.open(str(tmp), "wb") as w:
+            w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(frames))
+        os.replace(tmp, wav)
+    if fmt == "opus":
+        opus = d / "playback.opus"
+        if opus.exists() or make_opus(wav, opus):
+            return opus, "audio/ogg"
+    return wav, "audio/wav"
 
 
 _LUFS_CACHE: dict[str, tuple[float, float | None]] = {}

@@ -266,7 +266,7 @@ class Room:
         elif t == "client.problem":
             # Fehler im Browser, die sonst niemand sieht (z. B. Jingle lässt sich nicht dekodieren): nur ins Log
             what = re.sub(r"[^\w.\-]", "", str(msg.get("what") or ""))[:40]
-            detail = re.sub(r"[\x00-\x1f]", " ", json.dumps(msg.get("detail"), ensure_ascii=False)[:600])
+            detail = re.sub(r"[\x00-\x1f]", " ", json.dumps(msg.get("detail"), ensure_ascii=False)[:1500])
             log.warning("Problem im Browser von %s (%s): %s %s", conn.p.get("name"), conn.p["role"], what, detail)
         elif t == "marker":
             await self.marker(str(msg.get("label") or "").strip()[:120], msg.get("kind"))

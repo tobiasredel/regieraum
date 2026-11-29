@@ -16,6 +16,48 @@ const LIVE_MAX_BOOST_DB = 6;
 const RETRY_MAX = 3;
 const RETRY_WAIT_MS = 20000;
 
+/** Opus (Ogg) zuerst, wenn der Browser es abspielen kann; WAV bleibt der Rückfall (SPEC Abschnitt 8, Jingles). */
+export function soundFormats() {
+  let opus = false;
+  try { opus = !!new Audio().canPlayType('audio/ogg; codecs="opus"'); } catch { /* ohne Audio-Element */ }
+  return opus ? ["opus", "wav"] : ["wav"];
+}
+
+function withFormat(url, fmt) {
+  return fmt === "wav" ? url : url + (url.includes("?") ? "&" : "?") + "format=" + fmt;
+}
+
+/** Datei holen und dekodieren; `info` sammelt, was ankam (für das Fehler-Log). */
+async function fetchDecode(ctx, url, headers, cache, info) {
+  const r = await fetch(url, { headers, cache });
+  info.status = r.status;
+  info.type = r.headers.get("content-type");
+  if (!r.ok) throw new Error("http " + r.status);
+  const data = await r.arrayBuffer();
+  info.bytes = data.byteLength;
+  info.head = String.fromCharCode(...new Uint8Array(data, 0, Math.min(12, data.byteLength))).replace(/[^\x20-\x7e]/g, ".");
+  return await ctx.decodeAudioData(data);
+}
+
+/** Gerätecheck: kommt eine Audiodatei in diesem Netz an und lässt sie sich dekodieren? -> {ok, format, tries} */
+export async function probeNetwork() {
+  const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OAC) return { ok: true, format: null, tries: [] };
+  const tries = [];
+  for (const fmt of soundFormats()) {
+    const info = { format: fmt };
+    try {
+      const ctx = new OAC(2, 48000, 48000);
+      await fetchDecode(ctx, withFormat("/api/p/sound-probe", fmt), {}, "no-store", info);
+      return { ok: true, format: fmt, tries };
+    } catch (e) {
+      info.reason = `${(e && e.name) || "Error"}: ${(e && e.message) || e}`;
+      tries.push(info);
+    }
+  }
+  return { ok: false, format: null, tries };
+}
+
 export function liveGainDb(sound, gainDb) {
   const g = gainDb ?? (sound && sound.gain_db) ?? 0;
   const lufs = sound && sound.lufs;
@@ -34,6 +76,7 @@ export class JinglePlayer extends EventTarget {
     this.loaded = new Set();
     this.failed = new Set();
     this.failInfo = new Map();  // sound_id → {tries, last, reason}
+    this.format = new Map();    // sound_id → "opus" | "wav" (was geklappt hat)
     this.playing = new Map();   // event_id → {src, gain, at, duration_ms, sound_id, stopAt, endsAt}
     this.master = new GainNode(ctx, { gain: 1 });
     this.master.connect(ctx.destination);
@@ -50,16 +93,23 @@ export class JinglePlayer extends EventTarget {
     // höchstens RETRY_MAX-mal mit Abstand; ein Klick auf den Sound (force) versucht es sofort noch einmal.
     const fi = this.failInfo.get(s.id);
     if (fi && !force && (fi.tries >= RETRY_MAX || performance.now() - fi.last < RETRY_WAIT_MS)) return Promise.reject(new Error(fi.reason));
-    const info = { status: null, type: null, bytes: null, head: null };
+    const tries = [];
     const p = (async () => {
-      const r = await fetch(s.url, { headers: { Authorization: `Bearer ${this.token()}` }, cache: fi ? "reload" : "default" });
-      info.status = r.status;
-      info.type = r.headers.get("content-type");
-      if (!r.ok) throw new Error("http " + r.status);
-      const data = await r.arrayBuffer();
-      info.bytes = data.byteLength;
-      info.head = String.fromCharCode(...new Uint8Array(data, 0, Math.min(12, data.byteLength))).replace(/[^\x20-\x7e]/g, ".");
-      const buf = await this.ctx.decodeAudioData(data);
+      let buf = null, lastErr = null;
+      for (const fmt of soundFormats()) {
+        const info = { format: fmt };
+        try {
+          buf = await fetchDecode(this.ctx, withFormat(s.url, fmt), { Authorization: `Bearer ${this.token()}` }, fi ? "reload" : "default", info);
+          this.format.set(s.id, fmt);
+          break;
+        } catch (e) {
+          lastErr = e;
+          info.reason = `${(e && e.name) || "Error"}: ${(e && e.message) || e}`;
+          tries.push(info);
+        }
+      }
+      if (!buf) throw lastErr || new Error("kein Format");
+      if (tries.length) this.emit("problem", { sound_id: s.id, label: s.label, recovered: true, tries });
       this.loaded.add(s.id);
       this.failed.delete(s.id);
       this.failInfo.delete(s.id);
@@ -68,12 +118,12 @@ export class JinglePlayer extends EventTarget {
     })();
     p.catch((e) => {
       const reason = `${(e && e.name) || "Error"}: ${(e && e.message) || e}`;
-      const tries = ((fi && fi.tries) || 0) + 1;
-      this.failInfo.set(s.id, { tries, last: performance.now(), reason });
+      const n = ((fi && fi.tries) || 0) + 1;
+      this.failInfo.set(s.id, { tries: n, last: performance.now(), reason });
       this.failed.add(s.id);
       this.buffers.delete(s.id);
       this.emit("loaded", { id: s.id, failed: true });
-      this.emit("problem", { sound_id: s.id, label: s.label, tries, reason, ...info, ctx_state: this.ctx.state, ctx_rate: this.ctx.sampleRate });
+      this.emit("problem", { sound_id: s.id, label: s.label, attempt: n, reason, tries, ctx_state: this.ctx.state, ctx_rate: this.ctx.sampleRate });
     });
     this.buffers.set(s.id, p);
     return p;

@@ -96,6 +96,31 @@ def test_room_sounds_carry_loudness_and_client_problems_are_logged(client, app, 
     assert "sound.loadx" in line and "EncodingError" in line and "\n" not in line
 
 
+def test_sound_opus_variant_and_network_probe(client, app):
+    """Jingles gibt es auch als Ogg Opus (bei Bedarf nachgebaut); der Testton für den Gerätecheck braucht keine Anmeldung."""
+    import os
+
+    htoken, _ = host_login(client)
+    s = upload_sound(client, "Intro", "intro")
+    d = app.state.cfg.sounds_dir / s["id"]
+    assert (d / "playback.opus").exists()
+    (d / "playback.opus").unlink()  # alte Sounds ohne Opus-Fassung: wird beim ersten Abruf gebaut
+    r = client.get(f"/api/p/sounds/{s['id']}/audio?format=opus", headers=auth(htoken))
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/ogg" and r.content[:4] == b"OggS"
+    assert len(r.content) < (d / "playback.wav").stat().st_size / 3
+    # neue WAV-Datei: Opus wird erneuert
+    old = (d / "playback.opus").stat().st_mtime
+    os.utime(d / "playback.wav", (old + 10, old + 10))
+    client.get(f"/api/p/sounds/{s['id']}/audio?format=opus", headers=auth(htoken))
+    assert (d / "playback.opus").stat().st_mtime > old
+    r = client.get(f"/api/p/sounds/{s['id']}/audio", headers=auth(htoken))
+    assert r.headers["content-type"] == "audio/wav" and r.content[:4] == b"RIFF"
+    assert client.get(f"/api/p/sounds/{s['id']}/audio?format=opus").status_code == 401
+    for fmt, magic, mime in (("wav", b"RIFF", "audio/wav"), ("opus", b"OggS", "audio/ogg")):
+        r = client.get(f"/api/p/sound-probe?format={fmt}", headers={"Authorization": ""})
+        assert r.status_code == 200 and r.content[:4] == magic and r.headers["content-type"] == mime
+
+
 # --- Einstellungen ----------------------------------------------------------------------------------
 def test_settings_and_cover(client, app):
     cur = client.get("/api/host/settings").json()

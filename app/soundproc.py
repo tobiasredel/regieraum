@@ -44,6 +44,8 @@ def process_sound(src: Path, out: Path) -> int:
     """Erzeugt playback.wav und meta.json in `out`, liefert duration_ms."""
     if not _via_pipeline(src, out):
         _via_ffmpeg(src, out)
+    from .core import make_opus  # kleinere Fassung für den Browser; fehlt sie, baut der Server sie beim Abruf nach
+    make_opus(out / "playback.wav", out / "playback.opus")
     meta = util.loads((out / "meta.json").read_text(), {}) or {}
     duration = int(meta.get("duration_ms") or 0)
     if duration <= 0:
