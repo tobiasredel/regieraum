@@ -430,5 +430,7 @@ def run(m: dict, prog: Progress) -> dict:
     })
     report["warnings"] = list(report.get("warnings_stage1") or []) + list(warnings)
     write_json(work / "report.json", report)
+    from .transcribe import write_vtt  # Transkript der Folge an den aktuellen Schnitt anpassen
+    write_vtt(m)
     prog(1.0, "Fertig")
     return report

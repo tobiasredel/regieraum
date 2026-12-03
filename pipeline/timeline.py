@@ -141,6 +141,9 @@ def sound_end_ms(s: dict) -> float | None:
     return end
 
 
+MIN_SNAPPED_CHAPTER_MS = 10000
+
+
 def chapters(manifest: dict) -> list[dict]:
     """Kapitel in Folgenzeit: [{startTime (Sekunden), title, event_id}], aufsteigend.
 
@@ -170,9 +173,22 @@ def chapters(manifest: dict) -> list[dict]:
         if t is None or (dur is not None and t >= dur and dur > 0):
             continue
         t = int(round(t))
+        snapped = session_to_episode(at, edl) is None
+        # Beginnt im selben herausgeschnittenen Bereich danach noch ein Kapitel, hat dieses gar keinen Inhalt mehr
+        if snapped and any(a2 > at and session_to_episode(a2, edl) is None and snap_to_episode(a2, edl, total) == t
+                           for a2, _t2, _e2 in items):
+            continue
         if t in seen:
             continue
         seen.add(t)
-        out.append({"startTime": t / 1000, "title": title, "event_id": event_id})
+        out.append({"startTime": t / 1000, "title": title, "event_id": event_id, "_snapped": snapped})
     out.sort(key=lambda c: c["startTime"])
-    return out
+    # An die Schnittkante gerückte Kapitel, die kaum Inhalt behalten (der Abschnitt wurde herausgeschnitten, gleich
+    # danach beginnt das nächste Kapitel oder die Folge endet), wären Geisterkapitel: weg damit.
+    keep = []
+    for i, c in enumerate(out):
+        nxt = out[i + 1]["startTime"] * 1000 if i + 1 < len(out) else dur
+        if c["_snapped"] and nxt is not None and nxt - c["startTime"] * 1000 < MIN_SNAPPED_CHAPTER_MS:
+            continue
+        keep.append({k: v for k, v in c.items() if k != "_snapped"})
+    return keep

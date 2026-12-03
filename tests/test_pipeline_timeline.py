@@ -74,10 +74,10 @@ def test_notes_never_become_chapters():
     """Merkpunkte stehen im Manifest unter `notes`; selbst im Marker-Feld verirrt, setzen sie kein Kapitel."""
     m = {"rec_start_server_ms": 0, "rec_stop_server_ms": 70000, "edl": EDL, "sounds": [],
          "markers": [{"at_ms": 40000, "label": "Wetter"}, {"at_ms": 45000, "label": "Prüfen", "kind": "note"},
-                     {"at_ms": 50000, "label": "Neu", "kind": "chapter"}],
+                     {"at_ms": 52000, "label": "Neu", "kind": "chapter"}],
          "notes": [{"at_ms": 42000, "label": "Zahl prüfen"}]}
     ch = tl.chapters(m)
-    assert [(c["startTime"], c["title"]) for c in ch] == [(29.0, "Wetter"), (39.0, "Neu")]
+    assert [(c["startTime"], c["title"]) for c in ch] == [(29.0, "Wetter"), (40.0, "Neu")]
 
 
 def test_snap_and_sound_end():
@@ -86,3 +86,16 @@ def test_snap_and_sound_end():
     assert tl.snap_to_episode(61000, EDL) is None
     assert tl.sound_end_ms({"at_ms": 1000, "duration_ms": 5000, "stop_ms": 3000, "fade_ms": 400}) == 3400
     assert tl.sound_end_ms({"at_ms": 1000, "duration_ms": 5000, "stop_ms": None}) == 6000
+
+
+def test_snapped_chapter_without_content_is_dropped():
+    # Abschnitt samt Jingle herausgeschnitten, nach der Kante folgen nur noch wenige Sekunden bis zum Outro
+    edl = {"trim_start_ms": 0, "trim_end_ms": None, "cuts": [{"from_ms": 30000, "to_ms": 90000}]}
+    m = {"rec_start_server_ms": 0, "rec_stop_server_ms": 130000, "edl": edl,
+         "sounds": [
+             {"event_id": "e0", "kind": "intro", "at_ms": 0},
+             {"event_id": "e1", "kind": "segment", "at_ms": 31000, "chapter_title": "Rente"},
+             {"event_id": "e2", "kind": "segment", "at_ms": 60000, "chapter_title": "Good Read"},
+             {"event_id": "e3", "kind": "outro", "at_ms": 98000},
+         ]}
+    assert [(c["startTime"], c["title"]) for c in tl.chapters(m)] == [(0.0, "Intro"), (38.0, "Outro")]
