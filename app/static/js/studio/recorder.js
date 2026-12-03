@@ -25,6 +25,8 @@ const RECORDED_EVERY_MS = 2000;    // track.recorded für die Fortschrittsanzeig
 const JUMP_LIMIT_MS = 150;         // Sprung zwischen zwei Uhrenpunkten, ab dem eine neue Spur beginnt
 const PARALLEL_UPLOADS = 2;
 const MEM_CACHE_BYTES = 64 << 20;  // so viel Chunk-Daten bleiben zusätzlich im Speicher
+const STALL_MS = 1500;             // so lange ohne Ton aus dem Worklet: der AudioContext steht (z. B. Bluetooth-Wechsel)
+const STOP_NO_AUDIO_MS = 4000;     // nach dem Ende so lange auf Ton warten, dann die Spur trotzdem abschließen
 
 function encodeS24(src, dst, offsetFrames) {
   let o = offsetFrames * 3;
@@ -73,11 +75,21 @@ export class Recorder extends EventTarget {
     this.trackMeta = {};
     this.stopAtServer = null;
     this.lastMeter = null;
+    this.lastPcmAt = 0;         // performance.now() des letzten Tons aus dem Worklet
+    this.stalled = false;
   }
 
   // ---------------------------------------------------------------- Audio
   async init(ctx, audioClock) {
     if (ctx) { this.ctx = ctx; this.audioClock = audioClock; }
+    if (this.node) { // Neuaufbau mit neuem AudioContext: alten Knoten lösen
+      this.node.port.onmessage = null;
+      try { this.node.disconnect(); } catch { /* egal */ }
+      try { if (this.source) this.source.disconnect(); } catch { /* egal */ }
+      this.source = null;
+    }
+    this.lastPcmAt = performance.now();
+    this.stalled = false;
     this.sr = this.ctx.sampleRate;
     this.chunkFrames = Math.round(CHUNK_SECONDS * this.sr);
     await this.ctx.audioWorklet.addModule(this.workletUrl);
@@ -118,6 +130,8 @@ export class Recorder extends EventTarget {
       return;
     }
     if (d.t !== "pcm") return;
+    this.lastPcmAt = performance.now();
+    if (this.stalled) { this.stalled = false; this.emit("stall-end", {}); }
     let frame = d.frame;
     let data = d.data;
     this.audioClock.noteArrival(frame + data.length, performance.now());
@@ -175,6 +189,13 @@ export class Recorder extends EventTarget {
       const max = Math.ceil(PREROLL_MAX_S / CHUNK_SECONDS);
       while (this.preroll.length > max) this.preroll.shift();
     }
+  }
+
+  /** Vor einem neuen AudioContext: Zählung zurücksetzen (die Frames des neuen Context beginnen wieder bei 0). */
+  resetStream() {
+    this.cur = null;
+    this.preroll = [];
+    this.expected = null;
   }
 
   // ---------------------------------------------------------------- Zeit
@@ -384,6 +405,17 @@ export class Recorder extends EventTarget {
     if (this.audioClock) this.audioClock.sampleOutput();
     const T = this.track;
     const now = performance.now();
+    // Wächter: kommt kein Ton mehr aus dem Worklet, steht der AudioContext (Ausgang weg, Bluetooth-Profilwechsel).
+    // Dann nimmt nichts mehr auf und Jingles bleiben stumm; die Oberfläche baut das Audio neu auf.
+    // Nur sichtbar: im Hintergrund hält das Handy den Context absichtlich an, ein Neuaufbau hilft dort nicht.
+    const visible = typeof document === "undefined" || document.visibilityState === "visible";
+    if (this.node && this.lastPcmAt && visible && now - this.lastPcmAt > STALL_MS && !this.stalled) {
+      this.stalled = true;
+      this.emit("stall", { ms: Math.round(now - this.lastPcmAt), state: this.ctx && this.ctx.state, recording: this.recording });
+    }
+    // Ende verpasst, weil kein Ton mehr kommt: Spur trotzdem abschließen, sonst wartet der Upload ewig
+    if (T && T.stopAtServer != null && this.serverClock.offset != null && now - this.lastPcmAt > STALL_MS
+        && this.serverClock.now() > T.stopAtServer + STOP_NO_AUDIO_MS) this.finishActive("stop");
     if (T && !this.creating) {
       if (T.interrupted && this.ctx.state === "running") { T.interrupted = false; this.emit("discontinuity", { track: T, reason: "interrupted" }); }
       if (!T.lastClock || now - T.lastClock.at >= CLOCK_EVERY_MS) this.clockPoint(T);

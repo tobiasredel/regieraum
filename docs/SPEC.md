@@ -14,7 +14,7 @@ Entscheidungen des Auftraggebers (11.11.2026):
 |---|---|
 | Aufnahme | Doppel-Ender: jeder Browser nimmt das eigene Mikro lokal verlustfrei auf und lädt es stückweise hoch. Das Live-Gespräch (WebRTC) ist nur zum Hören und Sehen da und landet nie in der Folge |
 | Video | nur live, pro Person an- und abschaltbar, niedrige Auflösung, wird nie aufgezeichnet |
-| Jingles | Klick spielt den Jingle für alle hörbar ab; im fertigen Mix sitzt die Originaldatei exakt an dieser Stelle. Kein Ducking. Aus den Klicks entstehen Kapitelmarken |
+| Jingles | Klick spielt den Jingle für alle hörbar ab; im fertigen Mix sitzt die Originaldatei exakt an dieser Stelle. Kein Ducking, aber die Stimmen schweigen unter dem Jingle bis auf seine letzten 2,5 s (Einstellung `audio.speech_in_jingle_tail_s`, negativ = Stimmen immer hörbar; Ergänzung 03.12.2026). Aus den Klicks entstehen Kapitelmarken |
 | Klang | eigene Pipeline auf dem eigenen Server (Vorbild Auphonic), keine fremden Dienste |
 | Geräte | Normalfall Laptop mit Kopfhörern. Laptop ohne Kopfhörer und Handy oder Tablet müssen ebenfalls funktionieren |
 | Schnitt | Pause-Knopf während der Aufnahme, danach Anfang und Ende trimmen und Bereiche herausschneiden. Kein vollwertiger Editor |
@@ -427,6 +427,13 @@ Zwei Seiten, ein gemeinsamer Kern: `/studio` (Host) und `/join/<token>` (Gast, z
   Ende, ein Hinweis sagt das. Gespeichert werden ID und Name des Geräts (`ps.prefs`), weil sich Geräte-IDs ändern können
   (Safari, gelöschte Website-Daten); fehlt die ID, wird das Gerät über den Namen wiedergefunden, sonst gilt der
   Systemstandard. Code: `app/static/js/studio/output.js`. Prüfung: `tests/e2e/output.mjs`.
+- Stehender AudioContext (Ergänzung 03.12.2026, Anlass Folge vom 03.12.: AirPods sprangen kurz aufs iPhone und zurück,
+  danach lieferte der Context 16 Minuten lang keinen Ton, Live-Ton lief weiter, Jingles blieben stumm, die Spur hatte
+  0 Frames): Der Rekorder merkt, wenn bei sichtbarer Seite länger als 1,5 s kein Ton aus dem Worklet kommt
+  (`stall`, `client.problem audio.stall` im Server-Log). Das Studio versucht erst `resume()` und den Standardausgang,
+  hilft das nicht, baut es einen neuen AudioContext (neue Spur, Jingle-Player mit denselben Puffern, laufende Jingles
+  neu eingeplant) und meldet das. Kommt nach dem Stopp kein Ton mehr, wird die Spur nach 4 s trotzdem abgeschlossen.
+  Prüfung: `tests/e2e/stall.mjs`.
 - Ausfall eines Geräts (Ergänzung 12.11.2026): Endet die Mikrofonspur (Kabel gezogen, Bluetooth weg; Ereignis `ended`
   oder beim nächsten `devicechange` `readyState == "ended"`), wechselt das Studio auf das Standardmikrofon, sonst auf
   das erste andere (Einträge, deren Name den des alten Geräts enthält, zählen nicht: „Standard – <Gerät>“ zeigt kurz

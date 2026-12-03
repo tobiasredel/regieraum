@@ -20,6 +20,9 @@ PEAK_SPAN = 960            # 50 Werte je Sekunde
 XF_HALF = int(0.0075 * SR)  # 15 ms Überblendung an Schnittkanten
 EDGE = int(0.01 * SR)       # Ein-/Ausblenden am Anfang und Ende der Folge
 MUSIC_BELOW_SPEECH = 2.0
+# Stimmen unter Jingles: stumm bis auf die letzten `audio.speech_in_jingle_tail_s` Sekunden (None/negativ = immer hörbar)
+VOICE_FADE_OUT = int(0.15 * SR)
+VOICE_FADE_IN = int(0.4 * SR)
 MAX_SOUND_S = 30 * 60
 KEEP = bool(os.environ.get("PS_KEEP_WORK"))  # Zwischenstände behalten (Fehlersuche)
 
@@ -72,7 +75,40 @@ def _load_sounds(m: dict, speech_ref: float, warnings: Warnings) -> list[dict]:
     return out
 
 
-def _mix(stems: list[Path], sounds: list[dict], n_mix: int, dst: Path, progress) -> tuple[float, np.ndarray, np.ndarray]:
+def _voice_windows(sounds: list[dict], tail_s: float | None) -> list[tuple[int, int]]:
+    """Bereiche [a, b), in denen die Stimmen unter einem Jingle schweigen: ab Jingle-Beginn bis `tail_s` vor dem Ende."""
+    if tail_s is None or tail_s < 0:
+        return []
+    tail = int(round(tail_s * SR))
+    out = []
+    for snd in sounds:
+        a, b = snd["n0"], snd["n0"] + len(snd["data"]) - tail
+        if b - a > VOICE_FADE_OUT:
+            out.append((a, b))
+            snd["voice_muted_ms"] = _ms(b - a)
+    return out
+
+
+def _voice_gain(windows: list[tuple[int, int]], s: int, e: int) -> np.ndarray | None:
+    """Verstärkung der Stimmen für Samples s..e (1 = hörbar, 0 = stumm) mit weichen Übergängen."""
+    g = None
+    idx = None
+    for a, b in windows:
+        if b + VOICE_FADE_IN <= s or a >= e:
+            continue
+        if idx is None:
+            idx = np.arange(s, e, dtype=np.float64)
+            g = np.ones(e - s, np.float32)
+        down = np.clip((idx - a) / VOICE_FADE_OUT, 0, 1)        # 0 → 1 ab Jingle-Beginn
+        up = np.clip((idx - b) / VOICE_FADE_IN, 0, 1)            # 0 → 1 ab Ende des stummen Bereichs
+        w = np.where(idx < b, 1 - down, up)
+        w = np.where(idx < a, 1.0, w)
+        g = np.minimum(g, (np.sin(w * np.pi / 2) ** 2).astype(np.float32))
+    return g
+
+
+def _mix(stems: list[Path], sounds: list[dict], n_mix: int, dst: Path, progress,
+         voice_windows: list[tuple[int, int]] | None = None) -> tuple[float, np.ndarray, np.ndarray]:
     files = [sf.SoundFile(str(p)) for p in stems]
     meter = LoudnessMeter(2)
     nb = -(-n_mix // PEAK_SPAN)
@@ -88,6 +124,9 @@ def _mix(stems: list[Path], sounds: list[dict], n_mix: int, dst: Path, progress)
                         f.seek(s)
                         x = f.read(min(e, f.frames) - s, dtype="float32")
                         acc[: len(x)] += x[:, None]
+                g = _voice_gain(voice_windows or [], s, e)
+                if g is not None:
+                    acc *= g[:, None]
                 for snd in sounds:
                     a, b = snd["n0"], snd["n0"] + len(snd["data"])
                     lo, hi = max(a, s), min(b, e)
@@ -249,7 +288,10 @@ def run(m: dict, prog: Progress) -> dict:
     n_mix = max([n_stem] + [s["n0"] + len(s["data"]) for s in sounds])
     mix_path = work / "mix.wav"
     p_mix = prog.sub(0.02, 0.25)
-    lufs_uncut, pmin, pmax = _mix(stems, sounds, n_mix, mix_path, lambda f: p_mix(f, "Stimmen und Jingles werden gemischt"))
+    tail = audio.get("speech_in_jingle_tail_s", 2.5)
+    windows = _voice_windows(sounds, float(tail) if tail is not None else None)
+    lufs_uncut, pmin, pmax = _mix(stems, sounds, n_mix, mix_path, lambda f: p_mix(f, "Stimmen und Jingles werden gemischt"),
+                                  windows)
     for s in sounds:
         s.pop("data", None)
 

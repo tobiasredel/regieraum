@@ -9,7 +9,7 @@ const [U, C, Store, Rec, Net, RTC, Snd, Media, Id, Plan, Probe, Out] = await Pro
   imp("util.js"), imp("clock.js"), imp("store.js"), imp("recorder.js"), imp("net.js"), imp("rtc.js"),
   imp("sounds.js"), imp("media.js"), imp("identity.js"), imp("plan.js"), imp("probe.js"), imp("output.js"),
 ]);
-const { h, fill, icon, dur, num1, toDb, toast, params, isMobile, api } = U;
+const { h, fill, icon, dur, num1, toDb, toast, params, isMobile, api, sleep } = U;
 const { t, LOCALE } = await import(`../i18n.js${V}`);
 
 const app = document.getElementById("ps-app");
@@ -387,6 +387,10 @@ function wireRecorder() {
   R.addEventListener("store-error", (e) => showBanner(e.detail.message, "warn"));
   R.addEventListener("track-error", (e) => toast(e.detail.message));
   R.addEventListener("discontinuity", () => splitTrack("Audio war unterbrochen"));
+  R.addEventListener("stall", (e) => {
+    if (S.socket) S.socket.send({ type: "client.problem", what: "audio.stall", detail: e.detail });
+    rebuildAudio();
+  });
   R.addEventListener("track-incomplete", () => showBanner(t("Einige Teile der Aufnahme konnten nicht hochgeladen werden"), "warn"));
 }
 
@@ -397,6 +401,53 @@ function splitTrack(reason) {
   const ep = S.room && S.room.episode;
   R.finishActive(reason || "split");
   if (ep && ep.status === "recording") R.ensureTrack(ep.id, null);
+}
+
+/**
+ * Der AudioContext liefert keinen Ton mehr (typisch: Bluetooth-Kopfhörer springen kurz aufs Handy und zurück, der
+ * Ausgang verschwindet). Dann stehen Aufnahme UND Jingles, obwohl das Gespräch live weiterläuft. Erst sanft
+ * (resume, Standardausgang), dann ein neuer AudioContext mit neuer Spur. Bisherige Spuren bleiben unberührt.
+ */
+async function rebuildAudio() {
+  if (S.rebuilding || !S.ctx || !S.recorder) return;
+  S.rebuilding = true;
+  const R = S.recorder;
+  const alive = () => performance.now() - R.lastPcmAt < 700;
+  try {
+    await S.ctx.resume().catch(() => {});
+    if (Out.contextSupported(S.ctx) && Out.contextSink(S.ctx) !== "") await Out.setContext(S.ctx, "");
+    await sleep(900);
+    if (alive()) { await syncContextSink(); return; }
+    // neuer AudioContext
+    const ep = S.room && S.room.episode;
+    if (R.track) R.finishActive("audio-stall");
+    R.resetStream();
+    const old = S.ctx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { S.ctx = new AC({ sampleRate: 48000, latencyHint: "interactive" }); } catch { S.ctx = new AC({ latencyHint: "interactive" }); }
+    await S.ctx.resume().catch(() => {});
+    S.audioClock = new C.AudioClock(S.ctx);
+    await R.init(S.ctx, S.audioClock);
+    R.attach(S.mic, { headphones: S.headphones, device_label: micLabel(), test_signal: TEST || undefined });
+    R.setMute(S.muted);
+    if (S.jingles) {
+      S.jingles.setContext(S.ctx, S.audioClock);
+      S.jingles.syncActive((S.room || {}).active_sounds, new Map(((S.room || {}).sounds || []).map((x) => [x.id, x])));
+    }
+    old.close().catch(() => {});
+    await syncContextSink();
+    if (ep && ep.status === "recording") R.ensureTrack(ep.id, null);
+    await sleep(1200);
+    if (alive()) showBanner(t("Der Ton war kurz weg (Kopfhörer gewechselt?). Aufnahme und Jingles laufen wieder"), "info", 10000);
+    else showBanner(t("Die Aufnahme bekommt keinen Ton mehr. Bitte die Seite neu laden, Bisheriges bleibt erhalten"), "error");
+  } catch (e) {
+    console.warn("Audio-Neuaufbau", e);
+    showBanner(t("Die Aufnahme bekommt keinen Ton mehr. Bitte die Seite neu laden, Bisheriges bleibt erhalten"), "error");
+  } finally {
+    S.rebuilding = false;
+    R.stalled = !alive(); // weiter beobachten: bleibt es still, meldet der Wächter erneut
+    if (!alive()) R.lastPcmAt = performance.now();
+  }
 }
 
 // ---------------------------------------------------------------------- Nachrichten

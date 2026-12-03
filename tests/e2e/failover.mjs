@@ -71,9 +71,10 @@ async function main() {
   check(s.peer === "" && s.ctx === "", "Ausgang weg: Stimmen und Jingles über den Systemstandard, auch während der Aufnahme");
   check(s.banners.some((b) => /Ausgang „Fake Audio Output 2“ ist weg/.test(b)) && s.prefs.outId === outWanted, "Banner, gespeicherte Wahl bleibt");
   await host.evaluate(() => { window.__hide = []; navigator.mediaDevices.dispatchEvent(new Event("devicechange")); });
-  await host.waitForFunction((id) => window.__studio.outId === id, outWanted, { timeout: 10000 });
+  await host.waitForFunction((id) => window.__studio.outId === id && [...window.__studio.media.values()].every((m) => m.audio.sinkId === id)
+    && [...document.querySelectorAll(".ps-banner p")].some((b) => /ist wieder da$/.test(b.textContent)), outWanted, { timeout: 10000 }).catch(() => {});
   s = await st(host);
-  check(s.peer === outWanted && s.banners.some((b) => /ist wieder da$/.test(b)), "Ausgang wieder da: Stimmen sofort zurück");
+  check(s.peer === outWanted && s.banners.some((b) => /ist wieder da$/.test(b)), `Ausgang wieder da: Stimmen sofort zurück (${s.peer} / ${s.banners.join(" · ")})`);
 
   // Kein Ersatz vorhanden: klare Meldung, kein Absturz
   await host.evaluate(() => { window.__hide.push("Audio Input"); window.__studio.mic.getAudioTracks()[0].dispatchEvent(new Event("ended")); });

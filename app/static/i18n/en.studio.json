@@ -275,5 +275,7 @@
   "Jingles": "Jingles",
   "Wird geprüft …": "Checking …",
   "Jingles kommen in diesem Netz an": "Jingles get through on this network",
-  "Jingles kommen in diesem Netz nicht an, vermutlich sperrt ein Firmen-Proxy Audiodateien. Die anderen hören sie trotzdem, bei dir bleiben sie stumm. Abhilfe: ein anderes Netz, etwa der Hotspot vom Handy, oder ein Rechner ohne Firmen-Proxy.": "Jingles don't get through on this network; a company proxy is probably blocking audio files. The others still hear them, but they stay silent for you. Fix: use another network, such as your phone's hotspot, or a computer without a company proxy."
+  "Jingles kommen in diesem Netz nicht an, vermutlich sperrt ein Firmen-Proxy Audiodateien. Die anderen hören sie trotzdem, bei dir bleiben sie stumm. Abhilfe: ein anderes Netz, etwa der Hotspot vom Handy, oder ein Rechner ohne Firmen-Proxy.": "Jingles don't get through on this network; a company proxy is probably blocking audio files. The others still hear them, but they stay silent for you. Fix: use another network, such as your phone's hotspot, or a computer without a company proxy.",
+  "Der Ton war kurz weg (Kopfhörer gewechselt?). Aufnahme und Jingles laufen wieder": "Audio dropped out for a moment (headphones switched?). Recording and jingles are running again",
+  "Die Aufnahme bekommt keinen Ton mehr. Bitte die Seite neu laden, Bisheriges bleibt erhalten": "The recording is no longer getting any audio. Please reload the page; everything recorded so far is kept"
 }

@@ -82,6 +82,18 @@ export class JinglePlayer extends EventTarget {
     this.master.connect(ctx.destination);
   }
 
+  /** Neuer AudioContext (nach einem Neuaufbau). Geladene Puffer bleiben nutzbar; laufende Jingles neu einplanen
+   *  übernimmt syncActive beim nächsten Raumstand. */
+  setContext(ctx, audioClock) {
+    for (const e of this.playing.values()) { try { if (e.src) e.src.stop(); } catch { /* egal */ } e.src = null; e.gain = null; }
+    this.playing.clear();
+    try { this.master.disconnect(); } catch { /* egal */ }
+    this.ctx = ctx;
+    this.audioClock = audioClock;
+    this.master = new GainNode(ctx, { gain: this.master.gain.value });
+    this.master.connect(ctx.destination);
+  }
+
   /** Alle Sounds des Raums vorladen. Bereits geladene bleiben im Speicher. */
   preload(sounds) {
     for (const s of sounds || []) this.load(s).catch(() => {});

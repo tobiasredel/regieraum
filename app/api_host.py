@@ -232,6 +232,8 @@ class AudioPatch(BaseModel):
     crossgate: bool | None = None
     tone: bool | None = None  # Klangfarbe angleichen und Pausen beruhigen (pipeline/tone.py)
     mp3_kbps: int | None = Field(default=None, ge=64, le=320)
+    # Stimmen unter Jingles nur in den letzten N Sekunden hörbar; negativ = Stimmen immer hörbar
+    speech_in_jingle_tail_s: float | None = Field(default=None, ge=-1, le=30)
 
 
 class AssistPatch(BaseModel):
