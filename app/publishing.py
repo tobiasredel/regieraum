@@ -302,6 +302,16 @@ def suggest(db: DB, cfg: Config, episode_id: str) -> dict | None:
 
     ep = core.get_episode(db, episode_id)
     transcript = json.loads(path.read_text())
+    # Nur, was in der Folge bleibt: Herausgeschnittenes gehört nicht in Titel und Shownotes
+    from pipeline import timeline
+    kept = []
+    for s in transcript.get("segments") or []:
+        a = timeline.session_to_episode(s["start_ms"], ep["edl"])
+        b = timeline.session_to_episode(s["end_ms"], ep["edl"])
+        if a is None and b is None:
+            continue
+        kept.append({**s, "start_ms": a if a is not None else b, "end_ms": b if b is not None else a})
+    transcript = {**transcript, "segments": kept}
     chapters = [{"event_id": c["event_id"], "start_ms": c["start_ms"], "title": c["title"]}
                 for c in core.chapters_preview(db, ep)]
     previous = [r["title"] for r in db.all(

@@ -59,6 +59,37 @@ def _ts(ms: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}.{f:03d}"
 
 
+def write_vtt(m: dict, segments: list[dict] | None = None) -> bool:
+    """out/transcript.vtt in Folgenzeit (nach dem Schnitt) aus out/transcript.json. Auch nach dem Neumischen, damit
+    herausgeschnittene Stellen nicht im Transkript der Folge stehen. False, wenn es kein Transkript gibt."""
+    work, out_dir = Path(m["work_dir"]), Path(m["out_dir"])
+    if segments is None:
+        data = read_json(out_dir / "transcript.json", None)
+        if not data:
+            return False
+        segments = data.get("segments") or []
+    edl = m.get("edl") or {}
+    report = read_json(work / "report.json", {}) or {}
+    session_ms = report.get("session_duration_ms")
+    lines = ["WEBVTT", ""]
+    n = 0
+    for s in segments:
+        a = timeline.snap_to_episode(s["start_ms"], edl, session_ms)
+        b = timeline.snap_to_episode(s["end_ms"], edl, session_ms)
+        if a is None:
+            continue
+        if b is None:
+            b = timeline.episode_duration_ms(edl, session_ms) if session_ms else a
+        if b - a < 200:  # ganz herausgeschnitten
+            continue
+        n += 1
+        lines += [str(n), f"{_ts(a)} --> {_ts(b)}", f"<v {s['speaker']}>{s['text']}", ""]
+    tmp = out_dir / "transcript.vtt.tmp"
+    tmp.write_text("\n".join(lines), encoding="utf-8")
+    tmp.replace(out_dir / "transcript.vtt")
+    return True
+
+
 def run(m: dict, prog: Progress) -> dict:
     work, out_dir = Path(m["work_dir"]), Path(m["out_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -118,24 +149,6 @@ def run(m: dict, prog: Progress) -> dict:
     segments.sort(key=lambda s: (s["start_ms"], s["end_ms"]))
     write_json(out_dir / "transcript.json", {"segments": segments, "model": model_name, "language": language})
 
-    edl = m.get("edl") or {}
-    report = read_json(work / "report.json", {}) or {}
-    session_ms = report.get("session_duration_ms")
-    lines = ["WEBVTT", ""]
-    n = 0
-    for s in segments:
-        a = timeline.snap_to_episode(s["start_ms"], edl, session_ms)
-        b = timeline.snap_to_episode(s["end_ms"], edl, session_ms)
-        if a is None:
-            continue
-        if b is None:
-            b = timeline.episode_duration_ms(edl, session_ms) if session_ms else a
-        if b - a < 200:  # ganz herausgeschnitten
-            continue
-        n += 1
-        lines += [str(n), f"{_ts(a)} --> {_ts(b)}", f"<v {s['speaker']}>{s['text']}", ""]
-    tmp = out_dir / "transcript.vtt.tmp"
-    tmp.write_text("\n".join(lines), encoding="utf-8")
-    tmp.replace(out_dir / "transcript.vtt")
+    write_vtt(m, segments)
     prog(1.0, "Transkript fertig")
     return {"segments": len(segments)}
